@@ -18,7 +18,7 @@ final class LyricsService {
     private var memoryCache: [String: LyricsDocument] = [:]
     private let cacheDirectory: URL
     private let userAgent = "LyricWall/1.0 (macOS live lyrics wallpaper)"
-    private let cacheVersionPrefix = "v2_"
+    private let cacheVersionPrefix = "v3_"
 
     private static let censoredTokenRegex = try! NSRegularExpression(
         pattern: #"(?i)\b(?:[a-z]+\*{2,}[a-z]*|[a-z]*\*{2,}[a-z]+|f-{2,}k|s-{2,}t|b-{2,}h|n-{2,}[as]|a-{2,})\b|\[(?:bleep|censored|clean|edited)\]"#
@@ -77,8 +77,18 @@ final class LyricsService {
 
         var bestRecord = pickBestRecord(from: allCandidates, target: track)
 
-        // 2. Fallback /api/get with cleaned title/artist and no album
-        if bestRecord == nil || (bestRecord?.syncedLyrics == nil && bestRecord?.hasWordSync != true) {
+        // 2. If we don't have a word-synced match yet, also check /api/search?q=...
+        //    so word-synced entries with slightly different artist/title formatting aren't missed.
+        if bestRecord == nil || !recordHasWordSync(bestRecord!) {
+            let broad = await fetchSearchQuery("\(track.cleanedArtist) \(track.cleanedTitle)")
+            if !broad.isEmpty {
+                allCandidates.append(contentsOf: broad)
+                bestRecord = pickBestRecord(from: allCandidates, target: track)
+            }
+        }
+
+        // 3. Fallback /api/get with cleaned title/artist and no album
+        if bestRecord == nil || (!recordHasWordSync(bestRecord!) && bestRecord?.syncedLyrics == nil) {
             if let fallback = await fetchExact(
                 title: track.cleanedTitle,
                 artist: track.cleanedArtist,
@@ -90,18 +100,30 @@ final class LyricsService {
             }
         }
 
-        // 3. Broad q= search fallback if still missing
-        if bestRecord == nil {
-            let broad = await fetchSearchQuery("\(track.cleanedArtist) \(track.cleanedTitle)")
-            allCandidates.append(contentsOf: broad)
-            bestRecord = pickBestRecord(from: allCandidates, target: track)
-        }
-
-        guard let finalRecord = bestRecord else {
+        guard var finalRecord = bestRecord else {
+            logDiagnostic("track='\(track.artist) - \(track.title)' candidates=\(allCandidates.count) result=notFound")
             return LyricsDocument.empty(for: track.uniqueKey, mode: .notFound)
         }
 
+        // 4. If a search result indicates word sync (or has an ID) but omitted `lyricsfile`,
+        //    fetch the full record directly from /api/get/{id}.
+        if let recID = finalRecord.id,
+           (finalRecord.lyricsfile == nil || finalRecord.lyricsfile?.isEmpty == true) {
+            if let full = await fetchByID(recID) {
+                finalRecord = full
+            }
+        }
+
         let doc = buildDocument(from: finalRecord, for: track)
+        let wordSyncCount = allCandidates.filter { recordHasWordSync($0) }.count
+        let snippet = (finalRecord.lyricsfile ?? "").prefix(180).replacingOccurrences(of: "\n", with: "\\n")
+        logDiagnostic(
+            "track='\(track.artist) - \(track.title)' candidates=\(allCandidates.count) " +
+            "wordSyncCandidates=\(wordSyncCount) pickedID=\(finalRecord.id ?? -1) " +
+            "apiHasWordSync=\(finalRecord.hasWordSync == true) mode=\(doc.syncMode.rawValue) " +
+            "lines=\(doc.lines.count) lfLen=\(finalRecord.lyricsfile?.count ?? 0)" +
+            (finalRecord.hasWordSync == true && doc.syncMode != .wordSynced ? " lfHead='\(snippet)'" : "")
+        )
         cache(doc, rawRecord: finalRecord)
         return doc
     }
@@ -161,6 +183,52 @@ final class LyricsService {
         }
     }
 
+    private func fetchByID(_ id: Int) async -> LRCLibRecord? {
+        guard let url = URL(string: "https://lrclib.net/api/get/\(id)") else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(LRCLibRecord.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private func recordHasWordSync(_ record: LRCLibRecord) -> Bool {
+        if record.hasWordSync == true { return true }
+        if let lf = record.lyricsfile, lf.contains("words:") { return true }
+        if let synced = record.syncedLyrics, synced.contains("<") && synced.contains(">") { return true }
+        return false
+    }
+
+    private func normalizeText(_ value: String) -> String {
+        let folded = value
+            .lowercased()
+            .folding(options: .diacriticInsensitive, locale: .current)
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "‘", with: "'")
+            .replacingOccurrences(of: "“", with: "\"")
+            .replacingOccurrences(of: "”", with: "\"")
+        let stripped = folded.replacingOccurrences(of: "[^a-z0-9\\s]", with: " ", options: .regularExpression)
+        return stripped
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+
+    private func logDiagnostic(_ message: String) {
+        let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
+        let logURL = cacheDirectory.deletingLastPathComponent().appendingPathComponent("lyrics.log")
+        if let data = line.data(using: .utf8) {
+            if let handle = try? FileHandle(forWritingTo: logURL) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+            } else {
+                try? data.write(to: logURL)
+            }
+        }
+    }
+
     // MARK: - Candidate Ranking
 
     private func pickBestRecord(from candidates: [LRCLibRecord], target: TrackInfo) -> LRCLibRecord? {
@@ -212,13 +280,13 @@ final class LyricsService {
     }
 
     private func isBasicTrackMatch(record: LRCLibRecord, target: TrackInfo) -> Bool {
-        let titleA = target.cleanedTitle.lowercased()
-        let titleB = (record.trackName ?? "").lowercased()
-        let artistA = target.cleanedArtist.lowercased()
-        let artistB = (record.artistName ?? "").lowercased()
+        let titleA = normalizeText(target.cleanedTitle)
+        let titleB = normalizeText(record.trackName ?? "")
+        let artistA = normalizeText(target.cleanedArtist)
+        let artistB = normalizeText(record.artistName ?? "")
 
-        let titleOK = titleB == titleA || titleB.contains(titleA) || titleA.contains(titleB)
-        let artistOK = artistB == artistA || artistB.contains(artistA) || artistA.contains(artistB)
+        let titleOK = !titleA.isEmpty && (titleB == titleA || titleB.contains(titleA) || titleA.contains(titleB))
+        let artistOK = !artistA.isEmpty && (artistB == artistA || artistB.contains(artistA) || artistA.contains(artistB))
         guard titleOK && artistOK else { return false }
 
         if target.duration > 0, let recDur = record.duration, recDur > 0 {
@@ -235,12 +303,12 @@ final class LyricsService {
     ) -> Int {
         var s = 0
 
-        let titleA = target.cleanedTitle.lowercased()
-        let titleB = (record.trackName ?? "").lowercased()
-        let artistA = target.cleanedArtist.lowercased()
-        let artistB = (record.artistName ?? "").lowercased()
-        let albumA = target.cleanedAlbum.lowercased()
-        let albumB = (record.albumName ?? "").lowercased()
+        let titleA = normalizeText(target.cleanedTitle)
+        let titleB = normalizeText(record.trackName ?? "")
+        let artistA = normalizeText(target.cleanedArtist)
+        let artistB = normalizeText(record.artistName ?? "")
+        let albumA = normalizeText(target.cleanedAlbum)
+        let albumB = normalizeText(record.albumName ?? "")
 
         if titleB == titleA { s += 50 }
         else if titleB.contains(titleA) || titleA.contains(titleB) { s += 25 }

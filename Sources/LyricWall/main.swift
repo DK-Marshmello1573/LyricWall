@@ -6,6 +6,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings.shared
     private let playbackMonitor = PlaybackMonitor()
+    private let updateService = UpdateService.shared
     private lazy var state = AppState(playbackMonitor: playbackMonitor)
     private lazy var windowController = WallpaperWindowController(state: state, settings: settings)
 
@@ -22,9 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         playbackMonitor.start()
         windowController.syncDesktopWindows()
+        updateService.startAutomaticChecks()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updateService.stopAutomaticChecks()
         playbackMonitor.stop()
         windowController.hideDesktopWindows()
     }
@@ -46,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rootView: MenuBarPopoverView(
                 state: state,
                 settings: settings,
+                updateService: updateService,
                 onTogglePreview: { [weak self] in
                     self?.windowController.togglePreviewWindow()
                     self?.popover?.performClose(nil)
@@ -89,6 +93,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.windowController.syncDesktopWindows()
             }
             .store(in: &cancellables)
+
+        updateService.$availableRelease
+            .receive(on: RunLoop.main)
+            .sink { [weak self] release in
+                self?.updateStatusItemAppearance(updateRelease: release)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func updateStatusItemAppearance(updateRelease: GitHubReleaseInfo?) {
+        guard let button = statusItem?.button else { return }
+        if let release = updateRelease {
+            let symbolName = "quote.bubble.fill"
+            let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: "LyricWall — Update Available")
+            button.image = base.map { Self.makeBadgedTemplateIcon(from: $0) }
+            button.toolTip = "LyricWall — Update available (v\(release.version))"
+        } else {
+            let img = NSImage(systemSymbolName: "quote.bubble.fill", accessibilityDescription: "LyricWall")
+            img?.isTemplate = true
+            button.image = img
+            button.toolTip = "LyricWall"
+        }
+    }
+
+    private static func makeBadgedTemplateIcon(from base: NSImage) -> NSImage {
+        let size = NSSize(width: 22, height: 18)
+        let badged = NSImage(size: size, flipped: false) { rect in
+            let iconSize = NSSize(width: 17, height: 16)
+            let iconRect = NSRect(x: 1, y: (rect.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+            base.draw(in: iconRect)
+
+            let dotDiameter: CGFloat = 6.0
+            let dotRect = NSRect(x: rect.maxX - dotDiameter - 1, y: rect.maxY - dotDiameter - 1, width: dotDiameter, height: dotDiameter)
+            NSColor.systemBlue.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+            return true
+        }
+        badged.isTemplate = false
+        return badged
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {

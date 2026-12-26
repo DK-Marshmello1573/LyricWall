@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarPopoverView: View {
     @ObservedObject var state: AppState
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updateService: UpdateService
     let onTogglePreview: () -> Void
     let onSyncWindows: () -> Void
     let onQuit: () -> Void
@@ -18,6 +19,8 @@ struct MenuBarPopoverView: View {
                 permissionBanner(source: warnSource)
             }
 
+            updateBannerSection
+
             nowPlayingCard
 
             quickActionsRow
@@ -26,6 +29,11 @@ struct MenuBarPopoverView: View {
                 .opacity(0.4)
 
             displayAndPlaybackSection
+
+            Divider()
+                .opacity(0.4)
+
+            visualEffectsSection
 
             DisclosureGroup(isExpanded: $showControls) {
                 tuningSection
@@ -53,6 +61,9 @@ struct MenuBarPopoverView: View {
                     .foregroundColor(.accentColor)
                 Text("LyricWall")
                     .font(.system(size: 14, weight: .bold))
+                Text("v\(updateService.currentVersion)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
             }
 
             Spacer()
@@ -87,6 +98,114 @@ struct MenuBarPopoverView: View {
         .padding(8)
         .background(Color.orange.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private var updateBannerSection: some View {
+        switch updateService.status {
+        case .updateAvailable(let release):
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundColor(.accentColor)
+                        .font(.system(size: 14))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Update available: v\(release.version)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        if !release.notes.isEmpty {
+                            Text(release.notes.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                    Button(action: { updateService.skipCurrentUpdate() }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Skip this version")
+                }
+
+                HStack(spacing: 6) {
+                    Button(action: { updateService.installAvailableUpdate() }) {
+                        Text(release.canAutoInstall ? "Update & Restart" : "Open Release Page")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    if release.canAutoInstall {
+                        Button(action: { updateService.openReleasePage(release.htmlURL) }) {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.system(size: 11))
+                        }
+                        .controlSize(.small)
+                        .help("View release notes on GitHub")
+                    }
+                }
+            }
+            .padding(9)
+            .background(Color.accentColor.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+        case .downloading(let version, let progress):
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Downloading v\(version)…")
+                        .font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+            }
+            .padding(9)
+            .background(Color.accentColor.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+        case .installing(let version):
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Installing v\(version) and restarting…")
+                    .font(.system(size: 11, weight: .medium))
+                Spacer()
+            }
+            .padding(9)
+            .background(Color.accentColor.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+        case .error(let message):
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundColor(.orange)
+                    .font(.system(size: 11))
+                Text(message)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+                Spacer()
+                Button(action: { updateService.dismissTransientBanner() }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(8)
+            .background(Color.orange.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+        default:
+            EmptyView()
+        }
     }
 
     private var nowPlayingCard: some View {
@@ -276,6 +395,61 @@ struct MenuBarPopoverView: View {
         }
     }
 
+    private var visualEffectsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: settings.visualEffect == .none ? "sparkles" : settings.visualEffect.symbolName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(settings.visualEffect == .none ? .secondary : .accentColor)
+                        .frame(width: 14)
+                    Text("Visual Effect")
+                        .font(.system(size: 12))
+                }
+                Spacer()
+                Picker("", selection: $settings.visualEffect) {
+                    ForEach(LyricVisualEffect.allCases) { effect in
+                        Label(effect.label, systemImage: effect.symbolName)
+                            .tag(effect)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 145)
+                .controlSize(.small)
+            }
+
+            if settings.visualEffect != .none {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("Effect Color")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Picker("", selection: $settings.visualEffectColorMode) {
+                            ForEach(VisualEffectColorMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 135)
+                        .controlSize(.mini)
+                    }
+
+                    sliderRow(
+                        label: "Intensity",
+                        valueText: String(format: "%.0f%%", settings.visualEffectIntensity * 100),
+                        value: $settings.visualEffectIntensity,
+                        range: 0.35...1.65
+                    )
+                }
+                .padding(.leading, 12)
+                .padding(.top, 2)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: settings.visualEffect)
+    }
+
     private var tuningSection: some View {
         VStack(alignment: .leading, spacing: 9) {
             sliderRow(
@@ -337,7 +511,12 @@ struct MenuBarPopoverView: View {
                 .font(.system(size: 11))
                 .controlSize(.small)
 
+            Toggle("Auto-check GitHub for Updates", isOn: $settings.autoCheckForUpdates)
+                .font(.system(size: 11))
+                .controlSize(.small)
+
             HStack {
+                updateCheckStatusLabel
                 Spacer()
                 Button("Reset Defaults") {
                     settings.resetVisualDefaults()
@@ -345,6 +524,30 @@ struct MenuBarPopoverView: View {
                 .font(.system(size: 10))
                 .buttonStyle(.link)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var updateCheckStatusLabel: some View {
+        switch updateService.status {
+        case .checking:
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Checking…")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+        case .upToDate:
+            Text("Up to date")
+                .font(.system(size: 10))
+                .foregroundColor(.green)
+        case .noReleasesPublished:
+            Text("No releases yet")
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+        default:
+            EmptyView()
         }
     }
 
@@ -374,12 +577,52 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
+            Button(action: { updateService.checkForUpdates(manual: true) }) {
+                Text(updateFooterButtonLabel)
+                    .font(.system(size: 11))
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(updateFooterButtonColor)
+            .disabled(isBusyUpdating)
+
+            Text("·")
+                .font(.system(size: 11))
+                .foregroundColor(.secondary.opacity(0.6))
+
             Button("Quit") {
                 onQuit()
             }
             .font(.system(size: 11))
             .buttonStyle(.plain)
             .foregroundColor(.secondary)
+        }
+    }
+
+    private var updateFooterButtonLabel: String {
+        switch updateService.status {
+        case .checking: return "Checking…"
+        case .downloading: return "Downloading…"
+        case .installing: return "Installing…"
+        case .upToDate: return "Up to Date"
+        case .noReleasesPublished: return "No Releases"
+        default: return "Check Updates"
+        }
+    }
+
+    private var updateFooterButtonColor: Color {
+        switch updateService.status {
+        case .upToDate: return .green
+        case .checking, .downloading, .installing, .noReleasesPublished: return .secondary
+        default: return .accentColor
+        }
+    }
+
+    private var isBusyUpdating: Bool {
+        switch updateService.status {
+        case .checking, .downloading, .installing:
+            return true
+        default:
+            return false
         }
     }
 

@@ -34,6 +34,7 @@ private final class LyricLineNode {
     var visualSegments: [VisualLineSegment] = []
     var totalHeight: CGFloat = 0
     var wordSpans: [RenderedWordSpan] = []
+    var fallbackWordRanges: [NSRange] = []
 
     var currentY: CGFloat = 0
     var currentOpacity: CGFloat = 0
@@ -108,6 +109,7 @@ private final class LyricLineNode {
         self.visualSegments = segments
         self.totalHeight = max(yCursor, font.pointSize * 1.2)
         self.wordSpans = LyricLineNode.computeWordSpans(for: line)
+        self.fallbackWordRanges = LyricLineNode.computeFallbackWordRanges(for: line.text)
 
         let padX: CGFloat = 10
         let padY: CGFloat = 8
@@ -312,6 +314,183 @@ private final class LyricLineNode {
         return totalUTF16 * t
     }
 
+    func activeWordAnchor(
+        at time: TimeInterval,
+        in targetLayer: CALayer,
+        useWordSyncInterpolation: Bool,
+        isLineSettled: Bool
+    ) -> ActiveWordAnchor? {
+        guard !brightSublayers.isEmpty else { return nil }
+        let totalUTF16 = (line.text as NSString).length
+        guard totalUTF16 > 0 else { return nil }
+        guard time >= line.startTime - 0.04 else { return nil }
+
+        // Always compute a continuous character cursor for effects even if wipe sweep is disabled
+        let fractionalCharIndex = computeFractionalCharIndex(
+            at: time,
+            useWordSyncInterpolation: true
+        )
+
+        var wordIndex = 0
+        var wordRange = NSRange(location: 0, length: totalUTF16)
+        var wordProgress: CGFloat = 0
+        var isActivelySinging = true
+
+        if line.hasExactWordTiming && !wordSpans.isEmpty {
+            if let last = wordSpans.last, time > last.endTime + 0.16 {
+                isActivelySinging = false
+            }
+            var matched = false
+            for (idx, span) in wordSpans.enumerated() {
+                if time < span.startTime {
+                    if idx > 0 {
+                        let prev = wordSpans[idx - 1]
+                        wordIndex = idx - 1
+                        wordRange = NSRange(location: prev.utf16Start, length: prev.utf16Length)
+                        wordProgress = 1.0
+                        if time - prev.endTime > 0.22 {
+                            isActivelySinging = false
+                        }
+                    } else {
+                        wordIndex = 0
+                        wordRange = NSRange(location: span.utf16Start, length: span.utf16Length)
+                        wordProgress = 0.0
+                        if span.startTime - time > 0.15 {
+                            isActivelySinging = false
+                        }
+                    }
+                    matched = true
+                    break
+                }
+                if time >= span.startTime && time <= span.endTime {
+                    wordIndex = idx
+                    wordRange = NSRange(location: span.utf16Start, length: span.utf16Length)
+                    let dur = max(0.03, span.endTime - span.startTime)
+                    wordProgress = CGFloat(max(0, min(1, (time - span.startTime) / dur)))
+                    matched = true
+                    break
+                }
+            }
+            if !matched, let last = wordSpans.last {
+                wordIndex = wordSpans.count - 1
+                wordRange = NSRange(location: last.utf16Start, length: last.utf16Length)
+                wordProgress = 1.0
+            }
+        } else {
+            let lineDuration = max(0.8, line.endTime - line.startTime)
+            let activeSingDuration = min(lineDuration * 0.90, max(1.1, Double(line.text.count) * 0.145))
+            let elapsed = time - line.startTime
+            if elapsed > activeSingDuration + 0.18 {
+                isActivelySinging = false
+            }
+
+            if !fallbackWordRanges.isEmpty {
+                let charPos = max(0, min(totalUTF16 - 1, Int(floor(fractionalCharIndex))))
+                var chosenIdx = fallbackWordRanges.count - 1
+                for (idx, range) in fallbackWordRanges.enumerated() {
+                    if charPos < range.location + range.length {
+                        chosenIdx = idx
+                        break
+                    }
+                }
+                wordIndex = chosenIdx
+                wordRange = fallbackWordRanges[chosenIdx]
+                let len = Double(max(1, wordRange.length))
+                wordProgress = CGFloat(max(0, min(1, (fractionalCharIndex - Double(wordRange.location)) / len)))
+            } else {
+                wordProgress = CGFloat(max(0, min(1, fractionalCharIndex / Double(max(1, totalUTF16)))))
+            }
+        }
+
+        // Locate the rendered brightSublayer entry containing the active singing cursor / word
+        let cursorChar = max(0.0, min(Double(totalUTF16), fractionalCharIndex))
+        var activeEntry = brightSublayers[0]
+        for entry in brightSublayers {
+            let sStart = Double(entry.segment.stringRange.location)
+            let sEnd = Double(entry.segment.stringRange.location + entry.segment.stringRange.length)
+            if cursorChar >= sStart && cursorChar <= sEnd {
+                activeEntry = entry
+                break
+            }
+            if cursorChar > sEnd {
+                activeEntry = entry
+            }
+        }
+
+        let activeSeg = activeEntry.segment
+        let textLayer = activeEntry.textLayer
+        let segPadX: CGFloat = 16
+        let segPadY: CGFloat = 6
+        let segHeight = textLayer.bounds.height
+
+        let segStart = activeSeg.stringRange.location
+        let segEnd = activeSeg.stringRange.location + activeSeg.stringRange.length
+        let clampedWordStart = max(segStart, min(segEnd, wordRange.location))
+        let clampedWordEnd = max(clampedWordStart, min(segEnd, wordRange.location + wordRange.length))
+
+        let xWordStart = segPadX + CGFloat(CTLineGetOffsetForStringIndex(activeSeg.ctLine, clampedWordStart, nil))
+        let xWordEnd = segPadX + CGFloat(CTLineGetOffsetForStringIndex(activeSeg.ctLine, clampedWordEnd, nil))
+
+        let clampedCursor = max(Double(segStart), min(Double(segEnd), cursorChar))
+        let lowIdx = Int(floor(clampedCursor))
+        let highIdx = min(segEnd, lowIdx + 1)
+        let frac = CGFloat(clampedCursor - Double(lowIdx))
+        let xLow = CGFloat(CTLineGetOffsetForStringIndex(activeSeg.ctLine, lowIdx, nil))
+        let xHigh = CGFloat(CTLineGetOffsetForStringIndex(activeSeg.ctLine, highIdx, nil))
+        let cursorXLocal = segPadX + (xLow + (xHigh - xLow) * frac)
+
+        // Exact glyph geometry inside textLayer (bottom-left CoreText coords, matching renderSingleSegment)
+        let baselineY = segHeight - segPadY - activeSeg.ascent - (activeSeg.lineHeight - (activeSeg.ascent + activeSeg.descent)) * 0.45
+        let glyphBottomLocal = baselineY - activeSeg.descent
+        let glyphHeightLocal = activeSeg.ascent + activeSeg.descent
+        let glyphCenterLocal = baselineY + activeSeg.ascent * 0.36
+
+        let wordRectLocal = CGRect(
+            x: xWordStart,
+            y: glyphBottomLocal,
+            width: max(14, xWordEnd - xWordStart),
+            height: max(18, glyphHeightLocal)
+        )
+        let cursorLocal = CGPoint(x: cursorXLocal, y: glyphCenterLocal)
+
+        // Convert directly through CoreAnimation's live layer hierarchy to guarantee subpixel lock
+        let wordRect = targetLayer.convert(wordRectLocal, from: textLayer).standardized
+        let cursorPoint = targetLayer.convert(cursorLocal, from: textLayer)
+
+        return ActiveWordAnchor(
+            lineID: line.id,
+            wordIndex: wordIndex,
+            wordRect: wordRect,
+            cursorPoint: cursorPoint,
+            wordProgress: wordProgress,
+            lineHeight: activeSeg.lineHeight * currentScale,
+            isActivelySinging: isActivelySinging,
+            isLineSettled: isLineSettled
+        )
+    }
+
+    private static func computeFallbackWordRanges(for text: String) -> [NSRange] {
+        let nsText = text as NSString
+        let len = nsText.length
+        guard len > 0 else { return [] }
+        let whitespace = CharacterSet.whitespacesAndNewlines
+        var ranges: [NSRange] = []
+        var i = 0
+        while i < len {
+            while i < len, let scalar = UnicodeScalar(nsText.character(at: i)), whitespace.contains(scalar) {
+                i += 1
+            }
+            let start = i
+            while i < len, let scalar = UnicodeScalar(nsText.character(at: i)), !whitespace.contains(scalar) {
+                i += 1
+            }
+            if i > start {
+                ranges.append(NSRange(location: start, length: i - start))
+            }
+        }
+        return ranges
+    }
+
     private static func computeWordSpans(for line: LyricLine) -> [RenderedWordSpan] {
         guard !line.words.isEmpty else { return [] }
         let nsText = line.text as NSString
@@ -446,6 +625,7 @@ final class LyricsStageNSView: NSView {
 
     private let stageLayer = CALayer()
     private let edgeFadeMask = CAGradientLayer()
+    private let effectsEngine = LyricEffectsEngine()
     private let statusLabel = NSTextField(labelWithString: "")
 
     private var nodes: [LyricLineNode] = []
@@ -456,6 +636,7 @@ final class LyricsStageNSView: NSView {
     private var currentOffset: Double = 0.0
     private var useWordSyncInterpolation: Bool = true
     private var currentLines: [LyricLine] = []
+    private var lastSongTime: TimeInterval = -1
 
     // Playback clock reference
     private var isPlaying: Bool = false
@@ -476,12 +657,17 @@ final class LyricsStageNSView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.masksToBounds = true
+        clipsToBounds = false
+        layer?.masksToBounds = false
         layer?.backgroundColor = NSColor.clear.cgColor
+
+        layer?.addSublayer(effectsEngine.backgroundLayer)
 
         stageLayer.masksToBounds = false
         stageLayer.isGeometryFlipped = true
         layer?.addSublayer(stageLayer)
+
+        layer?.addSublayer(effectsEngine.foregroundLayer)
 
         // Smooth top/bottom fade mask so lines vanish naturally
         edgeFadeMask.startPoint = CGPoint(x: 0.5, y: 0.0)
@@ -538,6 +724,7 @@ final class LyricsStageNSView: NSView {
         stageLayer.frame = bounds
         edgeFadeMask.frame = bounds
         CATransaction.commit()
+        effectsEngine.updateBounds(bounds)
 
         let insetX: CGFloat = 0
         statusLabel.frame = CGRect(
@@ -564,7 +751,11 @@ final class LyricsStageNSView: NSView {
         fontScale: Double,
         blurIntensity: Double,
         lyricsOffset: Double,
-        useWordSyncInterpolation: Bool
+        useWordSyncInterpolation: Bool,
+        palette: ArtworkPalette,
+        visualEffect: LyricVisualEffect,
+        visualEffectColorMode: VisualEffectColorMode,
+        visualEffectIntensity: Double
     ) {
         self.isPlaying = isPlaying
         self.anchorPosition = anchorPosition
@@ -572,6 +763,13 @@ final class LyricsStageNSView: NSView {
         self.trackDuration = trackDuration
         self.currentOffset = lyricsOffset
         self.useWordSyncInterpolation = useWordSyncInterpolation
+
+        effectsEngine.configure(
+            effect: visualEffect,
+            colorMode: visualEffectColorMode,
+            intensity: visualEffectIntensity,
+            palette: palette
+        )
 
         let blurChanged = abs(self.currentBlurIntensity - blurIntensity) > 0.02
         self.currentBlurIntensity = blurIntensity
@@ -587,6 +785,8 @@ final class LyricsStageNSView: NSView {
             currentDocKey = document.trackKey
             currentSyncMode = document.syncMode
             currentLines = document.lines
+            lastSongTime = -1
+            effectsEngine.handleTrackOrSeekReset()
             rebuildNodes()
         } else if fontChanged {
             rebuildLayoutIfNeeded(force: true)
@@ -721,13 +921,20 @@ final class LyricsStageNSView: NSView {
     }
 
     private func stepFrame(forceSnap: Bool) {
-        guard !nodes.isEmpty, bounds.height > 20 else { return }
-
         let now = CACurrentMediaTime()
         let dt = min(0.05, max(0.001, now - lastFrameTime))
         lastFrameTime = now
 
+        guard !nodes.isEmpty, bounds.height > 20 else {
+            effectsEngine.step(dt: CGFloat(dt), anchor: nil, isPlaying: false)
+            return
+        }
+
         let songTime = currentPlaybackTime()
+        if lastSongTime >= 0 && abs(songTime - lastSongTime) > 1.2 {
+            effectsEngine.handleTrackOrSeekReset()
+        }
+        lastSongTime = songTime
         let newActiveIndex = findActiveIndex(for: songTime)
         currentActiveIndex = newActiveIndex
 
@@ -745,6 +952,7 @@ final class LyricsStageNSView: NSView {
 
         targetScrollCenterY = yCenters[currentActiveIndex]
         let anchorScreenY = bounds.height * 0.465
+        let previousScrollCenterY = scrollCenterY
 
         if forceSnap {
             scrollCenterY = targetScrollCenterY
@@ -753,11 +961,15 @@ final class LyricsStageNSView: NSView {
             let smoothFactor = 1.0 - exp(-dt * 8.2)
             scrollCenterY += (targetScrollCenterY - scrollCenterY) * CGFloat(smoothFactor)
         }
+        // stageLayer is flipped relative to LyricsStageNSView's backing layer, so increasing
+        // scrollCenterY visually scrolls lines DOWN in backgroundLayer's top-down space (+Y).
+        let scrollDeltaY: CGFloat = forceSnap ? 0 : (scrollCenterY - previousScrollCenterY)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
         let visibleRadius = 7
+        var activeAnchor: ActiveWordAnchor? = nil
         for i in 0..<nodes.count {
             let node = nodes[i]
             let dist = i - currentActiveIndex
@@ -829,6 +1041,13 @@ final class LyricsStageNSView: NSView {
 
             if isActive {
                 node.updateKaraokeWipe(at: songTime, useWordSyncInterpolation: useWordSyncInterpolation)
+                let lineSettled = abs(targetScrollCenterY - scrollCenterY) < 8.0
+                activeAnchor = node.activeWordAnchor(
+                    at: songTime,
+                    in: effectsEngine.foregroundLayer,
+                    useWordSyncInterpolation: useWordSyncInterpolation,
+                    isLineSettled: lineSettled
+                )
             } else if dist < 0 && node.lastWipeState != -2 {
                 // Past lines stay cleanly dimmed without glowing active overlay
                 node.lastWipeState = -2
@@ -836,5 +1055,7 @@ final class LyricsStageNSView: NSView {
         }
 
         CATransaction.commit()
+
+        effectsEngine.step(dt: CGFloat(dt), anchor: activeAnchor, isPlaying: isPlaying, scrollDeltaY: scrollDeltaY)
     }
 }

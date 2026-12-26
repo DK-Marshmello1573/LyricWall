@@ -29,6 +29,10 @@ struct LyricsStageRepresentable: NSViewRepresentable {
     let blurIntensity: Double
     let lyricsOffset: Double
     let useWordSyncInterpolation: Bool
+    let palette: ArtworkPalette
+    let visualEffect: LyricVisualEffect
+    let visualEffectColorMode: VisualEffectColorMode
+    let visualEffectIntensity: Double
 
     func makeNSView(context: Context) -> LyricsStageNSView {
         LyricsStageNSView(frame: .zero)
@@ -44,7 +48,11 @@ struct LyricsStageRepresentable: NSViewRepresentable {
             fontScale: fontScale,
             blurIntensity: blurIntensity,
             lyricsOffset: lyricsOffset,
-            useWordSyncInterpolation: useWordSyncInterpolation
+            useWordSyncInterpolation: useWordSyncInterpolation,
+            palette: palette,
+            visualEffect: visualEffect,
+            visualEffectColorMode: visualEffectColorMode,
+            visualEffectIntensity: visualEffectIntensity
         )
     }
 
@@ -104,7 +112,11 @@ struct WallpaperView: View {
                         fontScale: settings.fontScale,
                         blurIntensity: settings.blurIntensity,
                         lyricsOffset: settings.lyricsOffset,
-                        useWordSyncInterpolation: settings.useWordSyncInterpolation
+                        useWordSyncInterpolation: settings.useWordSyncInterpolation,
+                        palette: palette,
+                        visualEffect: settings.visualEffect,
+                        visualEffectColorMode: settings.visualEffectColorMode,
+                        visualEffectIntensity: settings.visualEffectIntensity
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.trailing, max(36, w * 0.035))

@@ -56,6 +56,66 @@ enum BadgePosition: String, CaseIterable, Identifiable {
     }
 }
 
+enum LyricVisualEffect: String, CaseIterable, Identifiable {
+    case none = "none"
+    case starburst = "starburst"
+    case sparkleTrail = "sparkleTrail"
+    case embers = "embers"
+    case petals = "petals"
+    case musicNotes = "musicNotes"
+    case ripples = "ripples"
+    case wordAura = "wordAura"
+    case auroraRibbon = "auroraRibbon"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "None"
+        case .starburst: return "Starburst"
+        case .sparkleTrail: return "Sparkle Trail"
+        case .embers: return "Rising Embers"
+        case .petals: return "Petal Drift"
+        case .musicNotes: return "Music Notes"
+        case .ripples: return "Sound Ripples"
+        case .wordAura: return "Word Aura"
+        case .auroraRibbon: return "Aurora Ribbon"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .none: return "nosign"
+        case .starburst: return "sparkles"
+        case .sparkleTrail: return "wand.and.stars"
+        case .embers: return "flame.fill"
+        case .petals: return "wind"
+        case .musicNotes: return "music.note"
+        case .ripples: return "dot.radiowaves.left.and.right"
+        case .wordAura: return "sun.max.fill"
+        case .auroraRibbon: return "scribble.variable"
+        }
+    }
+}
+
+enum VisualEffectColorMode: String, CaseIterable, Identifiable {
+    case album = "album"
+    case white = "white"
+    case gold = "gold"
+    case prismatic = "prismatic"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .album: return "Album Palette"
+        case .white: return "Pure White"
+        case .gold: return "Warm Gold"
+        case .prismatic: return "Prismatic"
+        }
+    }
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -77,6 +137,10 @@ final class AppSettings: ObservableObject {
         static let showUnsungDimming = "showUnsungDimming"
         static let backgroundDrift = "backgroundDrift"
         static let useWordSyncInterpolation = "useWordSyncInterpolation"
+        static let visualEffect = "visualEffect"
+        static let visualEffectColorMode = "visualEffectColorMode"
+        static let visualEffectIntensity = "visualEffectIntensity"
+        static let autoCheckForUpdates = "autoCheckForUpdates"
     }
 
     @Published var isWallpaperEnabled: Bool {
@@ -131,6 +195,22 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(useWordSyncInterpolation, forKey: Keys.useWordSyncInterpolation) }
     }
 
+    @Published var visualEffect: LyricVisualEffect {
+        didSet { defaults.set(visualEffect.rawValue, forKey: Keys.visualEffect) }
+    }
+
+    @Published var visualEffectColorMode: VisualEffectColorMode {
+        didSet { defaults.set(visualEffectColorMode.rawValue, forKey: Keys.visualEffectColorMode) }
+    }
+
+    @Published var visualEffectIntensity: Double {
+        didSet { defaults.set(visualEffectIntensity, forKey: Keys.visualEffectIntensity) }
+    }
+
+    @Published var autoCheckForUpdates: Bool {
+        didSet { defaults.set(autoCheckForUpdates, forKey: Keys.autoCheckForUpdates) }
+    }
+
     @Published var launchAtLogin: Bool = false
 
     private init() {
@@ -153,6 +233,15 @@ final class AppSettings: ObservableObject {
         self.badgePosition = BadgePosition(rawValue: rawBadgePos) ?? .topRight
         self.backgroundDrift = defaults.object(forKey: Keys.backgroundDrift) as? Bool ?? true
         self.useWordSyncInterpolation = defaults.object(forKey: Keys.useWordSyncInterpolation) as? Bool ?? true
+
+        let rawEffect = defaults.string(forKey: Keys.visualEffect) ?? LyricVisualEffect.starburst.rawValue
+        self.visualEffect = LyricVisualEffect(rawValue: rawEffect) ?? .starburst
+
+        let rawColorMode = defaults.string(forKey: Keys.visualEffectColorMode) ?? VisualEffectColorMode.album.rawValue
+        self.visualEffectColorMode = VisualEffectColorMode(rawValue: rawColorMode) ?? .album
+
+        self.visualEffectIntensity = defaults.object(forKey: Keys.visualEffectIntensity) as? Double ?? 1.0
+        self.autoCheckForUpdates = defaults.object(forKey: Keys.autoCheckForUpdates) as? Bool ?? true
 
         if #available(macOS 13.0, *) {
             self.launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -183,5 +272,8 @@ final class AppSettings: ObservableObject {
         backgroundDrift = true
         preferTallAnimatedArtwork = false
         useWordSyncInterpolation = true
+        visualEffect = .starburst
+        visualEffectColorMode = .album
+        visualEffectIntensity = 1.0
     }
 }
