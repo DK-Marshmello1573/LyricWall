@@ -1,3 +1,5 @@
+Disclaimer: This was Vibe-coded with Gemini
+
 # LyricWall
 
 A lightweight, native macOS live lyrics wallpaper inspired by the split-artwork / ambient-gradient concept. It automatically tracks what you're listening to on **Spotify** or **Apple Music**, fetches **word-synced lyrics from LRCLIB**, and streams **Apple Music animated album artwork** seamlessly when available.
