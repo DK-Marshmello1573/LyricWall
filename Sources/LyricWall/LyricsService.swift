@@ -15,7 +15,9 @@ private struct LRCLibRecord: Codable {
 
 final class LyricsService {
     private let session: URLSession
+    private let cacheLock = NSLock()
     private var memoryCache: [String: LyricsDocument] = [:]
+    private var inFlightTasks: [String: Task<LyricsDocument, Never>] = [:]
     private let cacheDirectory: URL
     private let userAgent = "LyricWall/1.0 (macOS live lyrics wallpaper)"
     private let cacheVersionPrefix = "v3_"
@@ -43,17 +45,94 @@ final class LyricsService {
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
     }
 
+    private func normalizedAliasKey(for track: TrackInfo) -> String {
+        let a = track.cleanedArtist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = track.cleanedTitle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return "norm|\(a)|\(t)"
+    }
+
+    func isCached(for track: TrackInfo) -> Bool {
+        let alias = normalizedAliasKey(for: track)
+        let inMem = cacheLock.withLock {
+            memoryCache[track.uniqueKey] != nil || memoryCache[alias] != nil
+        }
+        if inMem { return true }
+        return FileManager.default.fileExists(atPath: cacheFileURL(for: track.uniqueKey).path) ||
+               FileManager.default.fileExists(atPath: cacheFileURL(for: alias).path)
+    }
+
+    func prefetchLyrics(for tracks: [TrackInfo]) async {
+        for track in tracks {
+            if Task.isCancelled { return }
+            guard !track.title.isEmpty, !track.artist.isEmpty else { continue }
+            if isCached(for: track) { continue }
+            _ = await fetchLyrics(for: track, forceRefresh: false)
+            // Be polite to LRCLIB between background prefetches
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+    }
+
     func fetchLyrics(for track: TrackInfo, forceRefresh: Bool = false) async -> LyricsDocument {
+        let alias = normalizedAliasKey(for: track)
+
         if !forceRefresh {
-            if let cached = memoryCache[track.uniqueKey] {
-                return cached
+            let memHit = cacheLock.withLock {
+                memoryCache[track.uniqueKey] ?? memoryCache[alias]
             }
-            if let disk = loadFromDisk(trackKey: track.uniqueKey) {
-                memoryCache[track.uniqueKey] = disk
-                return disk
+            if let memHit {
+                return reboundDocument(memHit, toKey: track.uniqueKey)
+            }
+            if let disk = loadFromDisk(trackKey: track.uniqueKey) ?? loadFromDisk(trackKey: alias) {
+                let bound = reboundDocument(disk, toKey: track.uniqueKey)
+                cacheLock.withLock {
+                    memoryCache[track.uniqueKey] = bound
+                    memoryCache[alias] = bound
+                }
+                return bound
+            }
+
+            // Coalesce with an in-flight prefetch or fetch for the exact same song!
+            let existingTask = cacheLock.withLock { inFlightTasks[alias] }
+            if let existingTask {
+                let result = await existingTask.value
+                return reboundDocument(result, toKey: track.uniqueKey)
             }
         }
 
+        let workTask = Task<LyricsDocument, Never> { [weak self] in
+            guard let self else { return LyricsDocument.empty(for: track.uniqueKey, mode: .notFound) }
+            return await self.performNetworkFetch(for: track, aliasKey: alias)
+        }
+
+        cacheLock.withLock {
+            inFlightTasks[alias] = workTask
+        }
+
+        let doc = await workTask.value
+
+        cacheLock.withLock {
+            if inFlightTasks[alias] == workTask {
+                inFlightTasks.removeValue(forKey: alias)
+            }
+        }
+
+        return reboundDocument(doc, toKey: track.uniqueKey)
+    }
+
+    private func reboundDocument(_ doc: LyricsDocument, toKey key: String) -> LyricsDocument {
+        if doc.trackKey == key { return doc }
+        return LyricsDocument(
+            trackKey: key,
+            syncMode: doc.syncMode,
+            lines: doc.lines,
+            instrumental: doc.instrumental,
+            matchedTitle: doc.matchedTitle,
+            matchedArtist: doc.matchedArtist,
+            sourceID: doc.sourceID
+        )
+    }
+
+    private func performNetworkFetch(for track: TrackInfo, aliasKey: String) async -> LyricsDocument {
         // 1. Run exact /api/get and /api/search in parallel so we always see BOTH
         //    word-synced and uncensored explicit versions with zero extra latency.
         async let exactTask = fetchExact(
@@ -124,7 +203,7 @@ final class LyricsService {
             "lines=\(doc.lines.count) lfLen=\(finalRecord.lyricsfile?.count ?? 0)" +
             (finalRecord.hasWordSync == true && doc.syncMode != .wordSynced ? " lfHead='\(snippet)'" : "")
         )
-        cache(doc, rawRecord: finalRecord)
+        cache(doc, aliasKey: aliasKey, rawRecord: finalRecord)
         return doc
     }
 
@@ -497,12 +576,16 @@ final class LyricsService {
         return cacheDirectory.appendingPathComponent("\(cacheVersionPrefix)\(trimmed).json")
     }
 
-    private func cache(_ doc: LyricsDocument, rawRecord: LRCLibRecord) {
-        memoryCache[doc.trackKey] = doc
+    private func cache(_ doc: LyricsDocument, aliasKey: String, rawRecord: LRCLibRecord) {
+        cacheLock.withLock {
+            memoryCache[doc.trackKey] = doc
+            memoryCache[aliasKey] = doc
+        }
         // Don't persist empty misses forever
         guard doc.syncMode != .notFound else { return }
         if let data = try? JSONEncoder().encode(rawRecord) {
             try? data.write(to: cacheFileURL(for: doc.trackKey), options: .atomic)
+            try? data.write(to: cacheFileURL(for: aliasKey), options: .atomic)
         }
     }
 

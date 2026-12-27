@@ -54,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.windowController.togglePreviewWindow()
                     self?.popover?.performClose(nil)
                 },
+                onOpenSettings: { [weak self] in
+                    guard let self else { return }
+                    self.popover?.performClose(nil)
+                    self.windowController.openSettingsWindow(updateService: self.updateService)
+                },
                 onSyncWindows: { [weak self] in
                     self?.windowController.syncDesktopWindows()
                 },
@@ -91,6 +96,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _, _ in
                 self?.windowController.syncDesktopWindows()
+            }
+            .store(in: &cancellables)
+
+        settings.$wallpaperTheme
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.windowController.syncDesktopWindows()
+            }
+            .store(in: &cancellables)
+
+        settings.$terminalWindowsDraggable
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.windowController.updateTerminalInteractivity()
+            }
+            .store(in: &cancellables)
+
+        settings.$terminalLayoutResetToken
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.windowController.applySavedTerminalWindowFrames()
             }
             .store(in: &cancellables)
 

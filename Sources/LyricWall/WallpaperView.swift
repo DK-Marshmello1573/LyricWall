@@ -69,6 +69,25 @@ struct WallpaperView: View {
     @State private var driftPhase = false
 
     var body: some View {
+        Group {
+            switch settings.wallpaperTheme {
+            case .classic:
+                classicWallpaperBody
+            case .liveOS:
+                if state.currentTrack == nil {
+                    idleStateView(palette: state.palette)
+                        .ignoresSafeArea()
+                } else {
+                    LiveOSThemeView(state: state, settings: settings, safeInsets: safeInsets)
+                }
+            case .terminal:
+                TerminalStylePreviewCanvas(state: state, settings: settings)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: settings.wallpaperTheme)
+    }
+
+    private var classicWallpaperBody: some View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height

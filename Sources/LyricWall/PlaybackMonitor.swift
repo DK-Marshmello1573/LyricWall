@@ -17,7 +17,7 @@ struct PlaybackSnapshot: Equatable {
     }
 }
 
-final class PlaybackMonitor {
+final class PlaybackMonitor: @unchecked Sendable {
     typealias TrackChangeHandler = (TrackInfo?, Data?) -> Void
     typealias PlaybackStateHandler = (Bool, TimeInterval, CFTimeInterval) -> Void
 
@@ -422,6 +422,63 @@ final class PlaybackMonitor {
             return nil
         }
         return result.stringValue
+    }
+
+    /// Peeks at the next 1-2 tracks in Apple Music's current playlist so LyricWall can silently prefetch their lyrics!
+    func fetchUpcomingAppleMusicTracks(limit: Int = 2) async -> [TrackInfo] {
+        guard isAppRunning(bundleID: MusicSource.appleMusic.bundleIdentifier) else { return [] }
+        let sep = delimiter
+        let script = """
+        tell application "Music"
+            if player state is stopped then return ""
+            set curPl to current playlist
+            set curIdx to index of current track
+            set totalCount to count of tracks of curPl
+            set outLines to {}
+            repeat with offsetIdx from 1 to \(max(1, limit))
+                set nextIdx to curIdx + offsetIdx
+                if nextIdx <= totalCount then
+                    set nt to track nextIdx of curPl
+                    set tName to name of nt
+                    set tArtist to artist of nt
+                    set tAlbum to album of nt
+                    set tDur to duration of nt
+                    set end of outLines to (tName & "\(sep)" & tArtist & "\(sep)" & tAlbum & "\(sep)" & (tDur as text))
+                end if
+            end repeat
+            set AppleScript's text item delimiters to linefeed
+            return outLines as text
+        end tell
+        """
+        return await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self, let raw = self.runAppleScript(script), !raw.isEmpty else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                let lines = raw.components(separatedBy: .newlines).filter { !$0.isEmpty }
+                var tracks: [TrackInfo] = []
+                for line in lines {
+                    let parts = line.components(separatedBy: sep)
+                    guard parts.count >= 4 else { continue }
+                    let title = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let artist = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let album = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let dur = self.parseAppleScriptDouble(parts[3])
+                    guard !title.isEmpty, !artist.isEmpty else { continue }
+                    tracks.append(TrackInfo(
+                        title: title,
+                        artist: artist,
+                        album: album,
+                        duration: max(0, dur),
+                        source: .appleMusic,
+                        artworkURL: nil,
+                        trackID: nil
+                    ))
+                }
+                continuation.resume(returning: tracks)
+            }
+        }
     }
 
     private func parseAppleScriptDouble(_ raw: String) -> TimeInterval {

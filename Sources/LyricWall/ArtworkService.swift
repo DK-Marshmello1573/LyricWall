@@ -30,9 +30,10 @@ private struct MatchedCandidate {
 }
 
 final class ArtworkService {
-    private let currentCacheVersion = 4
+    private let currentCacheVersion = 5
     private let session: URLSession
     private var animatedMemoryCache: [String: CachedAnimatedEntry] = [:]
+    private var albumTracklistCache: [String: [TrackInfo]] = [:]
     private let cacheDirectory: URL
     private var cachedAppleMusicToken: String?
     private var tokenFetchFailedAt: Date?
@@ -68,13 +69,12 @@ final class ArtworkService {
         if !forceRefresh {
             if let cached = animatedMemoryCache[albumCacheKey] ?? loadCache(for: albumCacheKey) {
                 animatedMemoryCache[albumCacheKey] = cached
+                // Always prefer the playing player's real static cover (`currentImage`) when available
+                // so underground/regional singles never get overwritten by a mismatched catalog image!
                 var img = currentImage
-                var staticURL: URL? = cached.staticHighResURL.flatMap(URL.init(string:))
-                if let url = staticURL, let upgraded = await downloadImage(from: url) {
-                    img = upgraded
-                } else if img == nil, let fallback = track.artworkURL.flatMap(URL.init(string:)) {
-                    staticURL = fallback
-                    img = await downloadImage(from: fallback)
+                let staticURL: URL? = track.artworkURL.flatMap(URL.init(string:)) ?? cached.staticHighResURL.flatMap(URL.init(string:))
+                if img == nil, let url = staticURL, let downloaded = await downloadImage(from: url) {
+                    img = downloaded
                 }
                 let palette = img.map { ColorExtractor.extractPalette(from: $0) } ?? .default
                 return ArtworkResult(
@@ -95,15 +95,18 @@ final class ArtworkService {
         if candidates.isEmpty {
             candidates = await searchITunesCandidates(for: track)
         }
-        let primaryItem = candidates.first?.item
+        let primaryCandidate = candidates.first
+        let primaryItem = primaryCandidate?.item
 
-        // Always keep the playing track's actual album cover as the safe fallback.
-        // Only upgrade static artwork when we have a strict verified match.
+        // Always trust the playing app's actual album cover (`currentImage`) as the ground truth!
+        // Only download a catalog static cover when we don't already have one from Spotify/Apple Music,
+        // OR when we have an exact artist + exact album match (score >= 130) to upgrade low-res art.
         var staticURL: URL? = track.artworkURL.flatMap(URL.init(string:))
         var bestImage = currentImage
+        let isExactVerifiedMatch = (primaryCandidate?.score ?? 0) >= 130
+        let needsStaticUpgrade = (bestImage == nil) || (isExactVerifiedMatch && (bestImage?.size.width ?? 0) < 500)
 
-        // 2. Also handle `{w}x{h}bb` artwork template from AMP API
-        if let primaryItem, let artTemplate = primaryItem.artworkUrl100 {
+        if needsStaticUpgrade, let primaryItem, let artTemplate = primaryItem.artworkUrl100 {
             let hiRes = artTemplate
                 .replacingOccurrences(of: "100x100bb", with: "1400x1400bb")
                 .replacingOccurrences(of: "{w}x{h}bb", with: "1400x1400bb")
@@ -478,12 +481,17 @@ final class ArtworkService {
             let album = normalizeForMatch(item.collectionName ?? "")
             let song = normalizeForMatch(item.trackName ?? "")
 
-            // Must match artist (never return an unrelated artist)
-            let artistMatches = !artistTarget.isEmpty && (
-                artist == artistTarget ||
-                artist.contains(artistTarget) ||
-                artistTarget.contains(artist)
-            )
+            // Must strictly match artist on whole-word boundaries (NEVER match "son" inside "osamason"!)
+            let artistMatches: Bool = {
+                guard !artistTarget.isEmpty, !artist.isEmpty else { return false }
+                if artist == artistTarget { return true }
+                // Allow multi-artist credits like "drake 21 savage" matching "drake" on whole words only
+                let targetWords = Set(artistTarget.split(separator: " ").map(String.init))
+                let itemWords = Set(artist.split(separator: " ").map(String.init))
+                if targetWords.isSubset(of: itemWords) && artistTarget.count >= 3 { return true }
+                if itemWords.isSubset(of: targetWords) && artist.count >= 4 { return true }
+                return false
+            }()
             guard artistMatches else { continue }
 
             let albumExact = !albumTarget.isEmpty && album == albumTarget
@@ -861,6 +869,105 @@ final class ArtworkService {
             } else {
                 try? data.write(to: logURL)
             }
+        }
+    }
+
+    /// Looks up the current album's tracklist via iTunes so Spotify (and Apple Music) can prefetch the next 1-2 songs' lyrics!
+    func fetchUpcomingAlbumTracks(after track: TrackInfo, limit: Int = 2) async -> [TrackInfo] {
+        let albumName = track.cleanedAlbum.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artistName = track.cleanedArtist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !albumName.isEmpty, !artistName.isEmpty else { return [] }
+
+        let key = "\(artistName.lowercased())|\(albumName.lowercased())"
+        let tracklist: [TrackInfo]
+        if let cached = albumTracklistCache[key] {
+            tracklist = cached
+        } else {
+            let fetched = await loadAlbumTracklistFromITunes(artist: artistName, album: albumName, source: track.source)
+            albumTracklistCache[key] = fetched
+            tracklist = fetched
+        }
+
+        guard !tracklist.isEmpty else { return [] }
+        let targetTitle = track.cleanedTitle.lowercased()
+        guard let idx = tracklist.firstIndex(where: {
+            let candidate = $0.cleanedTitle.lowercased()
+            return candidate == targetTitle || candidate.contains(targetTitle) || targetTitle.contains(candidate)
+        }) else {
+            return []
+        }
+
+        let start = idx + 1
+        guard start < tracklist.count else { return [] }
+        let end = min(tracklist.count, start + max(1, limit))
+        return Array(tracklist[start..<end])
+    }
+
+    private struct ITunesLookupTrack: Decodable {
+        let wrapperType: String?
+        let kind: String?
+        let trackName: String?
+        let artistName: String?
+        let collectionName: String?
+        let trackTimeMillis: Double?
+        let trackNumber: Int?
+        let discNumber: Int?
+    }
+
+    private struct ITunesLookupResponse: Decodable {
+        let results: [ITunesLookupTrack]
+    }
+
+    private func loadAlbumTracklistFromITunes(artist: String, album: String, source: MusicSource) async -> [TrackInfo] {
+        guard var comps = URLComponents(string: "https://itunes.apple.com/search") else { return [] }
+        comps.queryItems = [
+            URLQueryItem(name: "term", value: "\(artist) \(album)"),
+            URLQueryItem(name: "entity", value: "album"),
+            URLQueryItem(name: "limit", value: "5")
+        ]
+        guard let searchURL = comps.url else { return [] }
+
+        do {
+            let (data, resp) = try await session.data(from: searchURL)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return [] }
+            let decoded = try JSONDecoder().decode(ITunesSearchResponse.self, from: data)
+            let artistLow = artist.lowercased()
+            let albumLow = album.lowercased()
+            guard let match = decoded.results.first(where: { item in
+                let a = (item.artistName ?? "").lowercased()
+                let c = (item.collectionName ?? "").lowercased()
+                return (a.contains(artistLow) || artistLow.contains(a)) && (c.contains(albumLow) || albumLow.contains(c))
+            }) ?? decoded.results.first, let collectionID = match.collectionId else {
+                return []
+            }
+
+            guard let lookupURL = URL(string: "https://itunes.apple.com/lookup?id=\(collectionID)&entity=song") else { return [] }
+            let (lData, lResp) = try await session.data(from: lookupURL)
+            guard let lHttp = lResp as? HTTPURLResponse, lHttp.statusCode == 200 else { return [] }
+            let lookup = try JSONDecoder().decode(ITunesLookupResponse.self, from: lData)
+
+            let songs = lookup.results
+                .filter { $0.wrapperType == "track" && ($0.kind == "song" || $0.kind == nil) }
+                .sorted {
+                    let d1 = $0.discNumber ?? 1, d2 = $1.discNumber ?? 1
+                    if d1 != d2 { return d1 < d2 }
+                    return ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0)
+                }
+
+            return songs.compactMap { item in
+                guard let name = item.trackName, !name.isEmpty else { return nil }
+                return TrackInfo(
+                    title: name,
+                    artist: item.artistName ?? artist,
+                    album: item.collectionName ?? album,
+                    duration: (item.trackTimeMillis ?? 0) / 1000.0,
+                    source: source,
+                    artworkURL: nil,
+                    trackID: nil
+                )
+            }
+        } catch {
+            return []
         }
     }
 

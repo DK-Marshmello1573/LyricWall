@@ -27,6 +27,7 @@ final class AppState: ObservableObject {
     private let artworkService = ArtworkService()
     private let playbackMonitor: PlaybackMonitor
     private var fetchTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
     private var lastTrackKey: String?
 
     init(playbackMonitor: PlaybackMonitor) {
@@ -47,6 +48,7 @@ final class AppState: ObservableObject {
     func handleTrackChange(_ track: TrackInfo?, appleMusicArtworkData: Data?, forceRefresh: Bool = false) {
         guard let track else {
             fetchTask?.cancel()
+            prefetchTask?.cancel()
             lastTrackKey = nil
             currentTrack = nil
             isPlaying = false
@@ -74,6 +76,7 @@ final class AppState: ObservableObject {
         guard isNewTrack else { return }
 
         fetchTask?.cancel()
+        prefetchTask?.cancel()
         isFetchingLyrics = true
         lyrics = .empty(for: track.uniqueKey, mode: .loading)
 
@@ -133,7 +136,37 @@ final class AppState: ObservableObject {
             if !Task.isCancelled && self.currentTrack?.uniqueKey == capturedKey {
                 self.lyrics = doc
                 self.isFetchingLyrics = false
+                self.scheduleLyricsPrefetch(after: track)
             }
+        }
+    }
+
+    private func scheduleLyricsPrefetch(after track: TrackInfo) {
+        prefetchTask?.cancel()
+        let capturedKey = track.uniqueKey
+        let monitor = self.playbackMonitor
+        let artService = self.artworkService
+        let lyrService = self.lyricsService
+        prefetchTask = Task.detached(priority: .utility) { [weak self] in
+            // Wait briefly so rapid track-skipping doesn't fire unnecessary prefetches
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+
+            var upcoming: [TrackInfo] = []
+            if track.source == .appleMusic {
+                upcoming = await monitor.fetchUpcomingAppleMusicTracks(limit: 2)
+            }
+            if upcoming.isEmpty {
+                upcoming = await artService.fetchUpcomingAlbumTracks(after: track, limit: 2)
+            }
+            guard !Task.isCancelled, !upcoming.isEmpty else { return }
+
+            let stillSameTrack = await MainActor.run { [weak self] in
+                self?.currentTrack?.uniqueKey == capturedKey
+            }
+            guard stillSameTrack else { return }
+
+            await lyrService.prefetchLyrics(for: upcoming)
         }
     }
 

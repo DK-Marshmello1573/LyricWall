@@ -32,6 +32,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>LyricWall reads the currently playing song, artist, album, and playback time from Spotify and Apple Music to display live synced lyrics on your wallpaper.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>LyricWall listens to system audio playback to animate the Live Pulse equalizer bars in real time with your music.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
