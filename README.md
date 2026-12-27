@@ -1,5 +1,7 @@
 <div align="center">
 
+This is Vibecoded btw
+
 # LyricWall
 
 **A native macOS live lyrics wallpaper with four distinct visual styles, real-time audio reactivity, a 5-stage semantic lyric engine, and Apple Music animated album artwork.**
