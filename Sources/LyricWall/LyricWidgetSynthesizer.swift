@@ -1351,46 +1351,33 @@ enum LyricWidgetSynthesizer {
         return nil
     }
 
-    // MARK: Context-Aware & Negation-Aware Inline Emojis
-
-    private static let emojiMap: [String: String] = [
-        "money": "💸", "cash": "💵", "rich": "💰", "million": "💰", "billion": "💎",
-        "dollars": "💵", "dollar": "💵", "bands": "💵", "racks": "💵", "bank": "🏦",
-        "gold": "🥇", "diamond": "💎", "diamonds": "💎", "ice": "🧊", "crown": "👑",
-        "king": "👑", "queen": "👑", "trophy": "🏆", "champ": "🏆", "champion": "🏆",
-        "win": "🏆", "winning": "🏆", "won": "🏆", "boss": "😎", "goat": "🐐",
-        "star": "⭐️", "stars": "✨", "shine": "✨", "shining": "✨", "invest": "📈",
-        "investment": "📈", "stocks": "📈", "profit": "📈", "paid": "💳", "wallet": "💳",
-        "mansion": "🏰", "house": "🏠", "home": "🏠", "crib": "🏡", "castle": "🏰",
-        "hotel": "🏨", "ocean": "🌊", "beach": "🏖️", "island": "🏝️", "city": "🌆",
-        "world": "🌍", "doorbell": "🔔", "relocate": "🚚", "plane": "✈️", "jet": "✈️",
-        "jets": "✈️", "flight": "✈️", "flying": "✈️", "flew": "✈️", "passport": "🛂",
-        "car": "🚗", "whip": "🏎️", "coupe": "🏎️", "ferrari": "🏎️", "lamborghini": "🏎️",
-        "bugatti": "🏎️", "porsche": "🏎️", "maybach": "🚘", "speeding": "⚡️", "fast": "⚡️",
-        "location": "📍", "pin": "📍", "map": "🗺️", "space": "🚀", "rocket": "🚀",
-        "moon": "🌙", "midnight": "🌙", "love": "❤️", "heart": "❤️", "heartbreak": "💔",
-        "broken": "💔", "crying": "😭", "tears": "💧", "smile": "😊", "laughing": "😂",
-        "peace": "☮️", "mama": "🫶", "mom": "🫶", "kiss": "💋", "angel": "😇",
-        "devil": "😈", "ghost": "👻", "dream": "💭", "dreams": "💭", "eyes": "👀",
-        "sleep": "😴", "pray": "🙏", "blessed": "🙏", "blessing": "🙏", "fire": "🔥",
-        "flame": "🔥", "flames": "🔥", "smoke": "💨", "snow": "❄️", "rain": "🌧️",
-        "raining": "🌧️", "storm": "⛈️", "thunder": "⚡️", "lightning": "⚡️", "sun": "☀️",
-        "sunny": "☀️", "sunshine": "☀️", "rose": "🌹", "roses": "🌹", "flowers": "🌸",
-        "bloom": "🌺", "soil": "🌱", "texting": "💬", "texted": "💬", "message": "💬",
-        "phone": "📱", "calling": "📞", "hotline": "📞", "music": "🎵", "song": "🎶",
-        "party": "🎉", "club": "🪩", "loud": "🔊", "screaming": "📢", "target": "🎯",
-        "locked": "🔒", "shield": "🛡️", "alarm": "⏰", "clock": "🕰️", "camera": "📷",
-        "cameras": "📸", "photo": "📸", "paparazzi": "📸", "movie": "🎬", "champagne": "🍾",
-        "tequila": "🥂", "coffee": "☕️", "espresso": "☕️", "water": "💧", "secret": "🤫",
-        "butterflies": "🦋", "siri": "✨", "battery": "🔋", "gym": "💪", "birthday": "🎂",
-        "halloween": "🎃", "jordans": "👟", "sneakers": "👟", "dunks": "👟", "yacht": "🛥️"
-    ]
+    // MARK: Context-Aware & Negation-Aware Inline Emojis (750+ Curated Reactions via LyricEmojiLexicon)
 
     static func extractEmojis(for parsed: ParsedLyricLine) -> [LyricWordEmoji] {
         var result: [LyricWordEmoji] = []
         var usedIndices = Set<Int>()
+        let tokens = parsed.tokens
 
-        for tok in parsed.tokens {
+        // 1. Check high-priority 2-word phrase reactions first (e.g. "red flag" -> 🚩, "diamond ring" -> 💍, "ice cold" -> 🥶)
+        if tokens.count >= 2 {
+            for i in 0..<(tokens.count - 1) {
+                let a = tokens[i]
+                let b = tokens[i + 1]
+                if a.isNegated || b.isNegated { continue }
+                guard !usedIndices.contains(b.displayWordIndex) else { continue }
+                let pairRaw = "\(a.lower) \(b.lower)"
+                let pairCanon = "\(a.canonical) \(b.canonical)"
+                if let emoji = LyricEmojiLexicon.phraseMap[pairRaw] ?? LyricEmojiLexicon.phraseMap[pairCanon] {
+                    result.append(LyricWordEmoji(wordIndex: b.displayWordIndex, emoji: emoji))
+                    usedIndices.insert(a.displayWordIndex)
+                    usedIndices.insert(b.displayWordIndex)
+                    if result.count >= 2 { return result }
+                }
+            }
+        }
+
+        // 2. Check 750+ single-word lyric reactions with full sense & negation disambiguation!
+        for tok in tokens {
             if tok.isNegated { continue }
             guard !usedIndices.contains(tok.displayWordIndex) else { continue }
 
@@ -1399,14 +1386,17 @@ enum LyricWidgetSynthesizer {
             if (tok.canonical == "love" || tok.canonical == "heart" || tok.canonical == "kiss") && tok.maskedSenses.contains(.nonRomanticLove) { continue }
             if (tok.canonical == "rain" || tok.canonical == "ice" || tok.canonical == "cold") && tok.maskedSenses.contains(.nonWeatherCold) { continue }
             if tok.canonical == "sleep" && tok.maskedSenses.contains(.nonSleepIdiom) { continue }
-            if tok.lower == "ring" && tok.index > 0 && ["diamond", "wedding", "gold"].contains(parsed.tokens[tok.index - 1].lower) {
+            if tok.lower == "ring" && tok.index > 0 && ["diamond", "wedding", "gold"].contains(tokens[tok.index - 1].lower) {
                 result.append(LyricWordEmoji(wordIndex: tok.displayWordIndex, emoji: "💍"))
                 usedIndices.insert(tok.displayWordIndex)
+                if result.count >= 2 { break }
                 continue
             }
             if tok.lower == "watch" && tok.pos == .verb { continue }
 
-            if let e = emojiMap[tok.lower] ?? emojiMap[tok.canonical] {
+            if let e = LyricEmojiLexicon.wordMap[tok.lower]
+                ?? LyricEmojiLexicon.wordMap[tok.canonical]
+                ?? LyricEmojiLexicon.wordMap[tok.lemma] {
                 result.append(LyricWordEmoji(wordIndex: tok.displayWordIndex, emoji: e))
                 usedIndices.insert(tok.displayWordIndex)
                 if result.count >= 2 { break }

@@ -706,3 +706,87 @@ enum LyricContextEngine {
         LyricContextEvent(lineID: lineID, widget: .ambientAudio, notification: nil, siriPopup: nil, islandEvent: nil, wordEmojis: [], highlightAccentHex: nil, isImportantLine: false)
     }
 }
+
+// MARK: - Literal Color Word Resolver (Turns "red", "blue", "gold", etc. into their actual color!)
+
+struct LyricColorWordMatch {
+    let hex: UInt32
+    let contrastShadowHex: UInt32?
+    let contrastShadowOpacity: Double
+}
+
+enum LyricColorWordResolver {
+    private static let trimSet = CharacterSet.alphanumerics.inverted
+
+    /// Returns a contrast-aware hex color when a lyric word names a literal color
+    /// (e.g. "red", "blue", "emerald", "gold", "purple", "pink", "white", "black").
+    static func resolve(word: String, isDarkBackground: Bool) -> LyricColorWordMatch? {
+        let cleaned = word
+            .trimmingCharacters(in: trimSet)
+            .lowercased()
+            .replacingOccurrences(of: "é", with: "e")
+        guard !cleaned.isEmpty else { return nil }
+
+        // Special high-contrast handling for black & white so they stay unmistakable AND readable!
+        switch cleaned {
+        case "black", "noir", "obsidian", "jetblack":
+            if isDarkBackground {
+                return LyricColorWordMatch(hex: 0x16161A, contrastShadowHex: 0xFFFFFF, contrastShadowOpacity: 0.72)
+            } else {
+                return LyricColorWordMatch(hex: 0x050507, contrastShadowHex: nil, contrastShadowOpacity: 0)
+            }
+        case "white", "ivory", "snow", "pearl":
+            if isDarkBackground {
+                return LyricColorWordMatch(hex: 0xFFFFFF, contrastShadowHex: 0xFFFFFF, contrastShadowOpacity: 0.55)
+            } else {
+                return LyricColorWordMatch(hex: 0xFFFFFF, contrastShadowHex: 0x000000, contrastShadowOpacity: 0.52)
+            }
+        case "yellow", "lemon", "canary", "sunshine":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFFD60A : 0xD99B00, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "gold", "golden":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFFCC00 : 0xC98E00, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "silver", "chrome", "platinum", "metallic":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xD1D5DF : 0x7E8492, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "gray", "grey", "charcoal", "ash":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x98989F : 0x6C6C72, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "red", "reds", "reddish":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFF3B30 : 0xE02424, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "crimson", "scarlet", "ruby", "cherry", "bloodred":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFF2D55 : 0xC81E3E, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "maroon", "burgundy", "wine":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xC93855 : 0x8C1D35, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "blue", "blues", "bluish":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x0A84FF : 0x0066EE, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "navy", "cobalt", "sapphire", "royal":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x3B82F6 : 0x1D4ED8, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "cyan", "aqua", "turquoise", "teal", "babyblue", "skyblue":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x32D4DE : 0x0099A8, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "green", "greens", "greenish":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x30D158 : 0x109B4B, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "emerald", "jade", "lime", "neon":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x34E86A : 0x0D9648, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "mint":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x66E6B8 : 0x17A57A, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "purple", "purp", "violet", "amethyst":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xBF5AF2 : 0x8F2DE0, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "indigo":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0x6E6CFF : 0x4F46E5, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "lavender", "lilac":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xC8A2FF : 0x8B5CF6, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "pink", "hotpink", "rose", "blush":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFF4D94 : 0xE62E7B, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "magenta", "fuchsia":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFF3BD4 : 0xD11AB0, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "orange", "tangerine":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFF9F0A : 0xE86C00, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "amber", "copper", "bronze":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xF59E0B : 0xB45309, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "coral", "peach", "salmon":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xFF7A6B : 0xE55343, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        case "brown", "chocolate", "espresso", "tan", "beige":
+            return LyricColorWordMatch(hex: isDarkBackground ? 0xC48B5A : 0x8B5A2B, contrastShadowHex: nil, contrastShadowOpacity: 0)
+        default:
+            return nil
+        }
+    }
+}

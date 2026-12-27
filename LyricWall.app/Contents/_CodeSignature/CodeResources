@@ -8,6 +8,10 @@
 		<data>
 		jbtm7Zu7M1RRFT9zpHmhBzspnNc=
 		</data>
+		<key>Resources/LyricContextModel.bin</key>
+		<data>
+		foKMsSw2LPPk2IfwtfOXKZjgZUA=
+		</data>
 		<key>Resources/LyricWallIcon.icns</key>
 		<data>
 		XHGXWMsR9rGXQmL9lsUhUeA//cE=
@@ -20,6 +24,13 @@
 			<key>hash2</key>
 			<data>
 			dtY+SkqhQUsnRwRJMLvlM2jwx7gzWpO3ukjfKyIUoEs=
+			</data>
+		</dict>
+		<key>Resources/LyricContextModel.bin</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			RxD3nt0xxKS704YJSFlV96cRQFukQxCD0bl6io80Pvc=
 			</data>
 		</dict>
 		<key>Resources/LyricWallIcon.icns</key>

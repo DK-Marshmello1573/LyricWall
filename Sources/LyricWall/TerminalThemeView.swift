@@ -364,10 +364,10 @@ struct FakeTerminalWindowView: View {
                         )
                         .allowsHitTesting(false)
 
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 2) {
                             // Authentic macOS zsh login & now-playing command header
                             Text("Last login: \(Self.loginDateString) on ttys000")
-                                .font(.system(size: fontSize * 0.86, weight: .regular, design: .monospaced))
+                                .font(.system(size: fontSize * 0.84, weight: .regular, design: .monospaced))
                                 .foregroundColor(theme.dimText)
                                 .lineLimit(1)
 
@@ -375,7 +375,7 @@ struct FakeTerminalWindowView: View {
 
                             if let track = state.currentTrack {
                                 statusMetaLine(track: track, theme: theme, fontSize: fontSize, songTime: songTime)
-                                    .padding(.bottom, 4)
+                                    .padding(.bottom, 2)
                             }
 
                             if state.currentTrack == nil {
@@ -387,7 +387,7 @@ struct FakeTerminalWindowView: View {
                                     terminalCursor(theme: theme, fontSize: fontSize, visible: blinkOn)
                                 }
                                 .font(.system(size: fontSize, weight: .regular, design: .monospaced))
-                                .padding(.top, 4)
+                                .padding(.top, 2)
                             } else if lines.isEmpty {
                                 HStack(spacing: 0) {
                                     Text("› ")
@@ -397,16 +397,28 @@ struct FakeTerminalWindowView: View {
                                     terminalCursor(theme: theme, fontSize: fontSize, visible: blinkOn)
                                 }
                                 .font(.system(size: fontSize, weight: .regular, design: .monospaced))
-                                .padding(.top, 4)
+                                .padding(.top, 2)
                             } else {
-                                // Show recent past scrollback lines + the currently typing line!
-                                let maxHistory = max(4, min(14, rows - 6))
-                                let firstVisible = max(0, activeIdx - maxHistory)
-                                let lastVisible = max(0, min(lines.count - 1, activeIdx))
+                                // Show recent non-empty past scrollback lines + the currently typing line!
+                                let maxHistory = max(4, min(14, rows - 5))
+                                let visibleIndices: [Int] = {
+                                    guard activeIdx >= 0 else { return [] }
+                                    let clampedLast = min(lines.count - 1, activeIdx)
+                                    var collected: [Int] = []
+                                    var i = clampedLast
+                                    while i >= 0 && collected.count < maxHistory + 1 {
+                                        let trimmed = lines[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if i == activeIdx || !trimmed.isEmpty {
+                                            collected.append(i)
+                                        }
+                                        i -= 1
+                                    }
+                                    return collected.reversed()
+                                }()
 
-                                VStack(alignment: .leading, spacing: fontSize * 0.42) {
+                                VStack(alignment: .leading, spacing: fontSize * 0.34) {
                                     if activeIdx >= 0 {
-                                        ForEach(firstVisible...lastVisible, id: \.self) { idx in
+                                        ForEach(visibleIndices, id: \.self) { idx in
                                             let line = lines[idx]
                                             let isCurrent = (idx == activeIdx)
                                             if isCurrent {
@@ -435,18 +447,23 @@ struct FakeTerminalWindowView: View {
                                         }
                                         .font(.system(size: fontSize, weight: .medium, design: .monospaced))
                                     }
+                                    Spacer(minLength: 0)
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                 .clipped()
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, 13)
+                        .padding(.top, 6)
+                        .padding(.bottom, 10)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
         }
+        .ignoresSafeArea()
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)

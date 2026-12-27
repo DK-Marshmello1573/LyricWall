@@ -628,7 +628,7 @@ private struct ChatBubbleRowView: View {
             Text(item.text)
                 .font(.system(size: compact ? 10.5 : 11.5, weight: .medium))
                 .foregroundColor(isOut ? .white : (style.isDark ? .white.opacity(0.96) : style.primaryText))
-                .lineLimit(2)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, compact ? 9.5 : 10.5)
                 .padding(.vertical, compact ? 4.0 : 5.0)

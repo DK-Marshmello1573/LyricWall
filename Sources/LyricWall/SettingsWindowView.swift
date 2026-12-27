@@ -4,6 +4,7 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case styles = "Styles"
     case liveOS = "Live OS Widgets"
+    case kineticEdit = "Kinetic Edit"
     case terminal = "Terminal & Preview"
     case effects = "Visual Effects"
     case display = "Display & Timing"
@@ -15,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .styles: return "paintbrush.fill"
         case .liveOS: return "square.grid.2x2.fill"
+        case .kineticEdit: return "film.stack.fill"
         case .terminal: return "apple.terminal.fill"
         case .effects: return "sparkles"
         case .display: return "display"
@@ -26,6 +28,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .styles: return Color(hex: 0x5E5CE6)
         case .liveOS: return Color(hex: 0x30D158)
+        case .kineticEdit: return Color(hex: 0x007AFF)
         case .terminal: return Color(hex: 0x2C2C2E)
         case .effects: return Color(hex: 0xFF375F)
         case .display: return Color(hex: 0x0A84FF)
@@ -86,6 +89,8 @@ struct SettingsWindowView: View {
             stylesPane
         case .liveOS:
             liveOSPane
+        case .kineticEdit:
+            kineticEditPane
         case .terminal:
             terminalPane
         case .effects:
@@ -140,6 +145,7 @@ struct SettingsWindowView: View {
                     Button(activeStyleCustomizeLabel) {
                         switch settings.wallpaperTheme {
                         case .liveOS: selectedTab = .liveOS
+                        case .kineticEdit: selectedTab = .kineticEdit
                         case .terminal: selectedTab = .terminal
                         case .classic: selectedTab = .effects
                         }
@@ -317,6 +323,8 @@ struct SettingsWindowView: View {
         switch settings.wallpaperTheme {
         case .liveOS:
             return "Frosted glass, Dynamic Island, 114 contextual widgets & real-time audio pulse"
+        case .kineticEdit:
+            return "Apple-commercial kinetic typography edits with studio cuts, iPhone calls, Messages & beat-synced visuals"
         case .terminal:
             return "Your regular wallpaper with draggable macOS Preview & album-colored Terminal windows"
         case .classic:
@@ -327,9 +335,48 @@ struct SettingsWindowView: View {
     private var activeStyleCustomizeLabel: String {
         switch settings.wallpaperTheme {
         case .liveOS: return "Customize Widgets…"
+        case .kineticEdit: return "Customize Edit…"
         case .terminal: return "Customize Windows…"
         case .classic: return "Customize Effects…"
         }
+    }
+
+    // MARK: - 2A. Kinetic Edit Pane
+
+    private var kineticEditPane: some View {
+        Form {
+            Section {
+                Picker("Studio Canvas", selection: $settings.kineticColorMode) {
+                    ForEach(KineticEditColorMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+
+                Picker("Word Accent Palette", selection: $settings.kineticAccentMode) {
+                    ForEach(KineticEditAccentMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+            } header: {
+                Text("Editorial Look")
+            } footer: {
+                Text("Auto Light & Dark Cuts switches cleanly between pure studio white and dark charcoal Apple Music cuts on the beat.")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+
+            Section {
+                Toggle("Contextual Hero Scenes (Calls, Messages, Calendar, Props)", isOn: $settings.kineticShowContextualScenes)
+                Toggle("Live Bass-Reactive Beat Pulse", isOn: $settings.kineticBeatPulse)
+            } header: {
+                Text("Motion & Choreography")
+            } footer: {
+                Text("Uses the semantic lyrics engine to trigger studio iPhone call pills, full-screen iMessage chats, 3D flipping calendar tiles, cracking hearts, and contextual hero props.")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     // MARK: - 2B. Terminal & Preview Pane
@@ -627,6 +674,8 @@ private struct StylePreviewCard: View {
                     switch theme {
                     case .liveOS:
                         liveOSMiniPreview
+                    case .kineticEdit:
+                        kineticEditMiniPreview
                     case .terminal:
                         terminalMiniPreview
                     case .classic:
@@ -674,8 +723,101 @@ private struct StylePreviewCard: View {
     private var previewSubtitle: String {
         switch theme {
         case .liveOS: return "Dynamic Island, 114 live widgets & audio pulse"
+        case .kineticEdit: return "Apple-ad typography cuts, call pills & Messages"
         case .terminal: return "Regular wallpaper + draggable Preview & Terminal"
         case .classic: return "Full-bleed split artwork & lyric visual effects"
+        }
+    }
+
+    private var kineticEditMiniPreview: some View {
+        ZStack {
+            // Crisp Apple Studio White canvas with subtle studio falloff
+            LinearGradient(
+                colors: [Color.white, Color(hex: 0xF1F1F5)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            // Subtle dark beat-cut strip on right edge hinting at Auto Light & Dark Cuts
+            HStack {
+                Spacer()
+                Color(hex: 0x111113)
+                    .frame(width: 44)
+                    .overlay(
+                        VStack(spacing: 4) {
+                            Group {
+                                if let img = artwork {
+                                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+                                } else {
+                                    LinearGradient(colors: [Color(hex: 0x0A84FF), Color(hex: 0x5E5CE6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                }
+                            }
+                            .frame(width: 24, height: 24)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            Capsule().fill(Color.white.opacity(0.65)).frame(width: 24, height: 2)
+                            HStack(spacing: 4) {
+                                Image(systemName: "backward.fill")
+                                Image(systemName: "pause.fill")
+                                Image(systemName: "forward.fill")
+                            }
+                            .font(.system(size: 5))
+                            .foregroundColor(.white.opacity(0.85))
+                        }
+                    )
+            }
+
+            // Left/Main Studio-White Kinetic Typography + Floating Call Pill
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 3) {
+                    Text("call me")
+                        .font(.system(size: 15, weight: .heavy))
+                        .tracking(-0.5)
+                        .foregroundColor(Color(hex: 0x0B0B0D))
+                    Text("up?")
+                        .font(.system(size: 15, weight: .heavy))
+                        .tracking(-0.5)
+                        .foregroundColor(Color(hex: 0x109B54))
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color(hex: 0x007AFF))
+                        .frame(width: 2.2, height: 15)
+                }
+
+                // Mini floating studio-white iPhone Call Pill
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(Color(hex: 0x1C1C1E))
+                        .frame(width: 9, height: 14)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Capsule().fill(Color.black.opacity(0.25)).frame(width: 22, height: 2)
+                        Capsule().fill(Color.black.opacity(0.82)).frame(width: 42, height: 3)
+                    }
+                    Spacer(minLength: 4)
+                    Circle().fill(Color(hex: 0xFF3B30)).frame(width: 10, height: 10)
+                    Circle().fill(Color(hex: 0x34C759)).frame(width: 10, height: 10)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .frame(width: 112)
+                .background(Capsule().fill(Color.white))
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(0.14), radius: 5, y: 2)
+
+                // Mini floating Apple blue chat bubble
+                HStack(spacing: 4) {
+                    Capsule()
+                        .fill(Color(hex: 0x007AFF))
+                        .frame(width: 52, height: 12)
+                        .overlay(
+                            Text("for you")
+                                .font(.system(size: 6.5, weight: .bold))
+                                .foregroundColor(.white)
+                        )
+                    Text("❤️")
+                        .font(.system(size: 9))
+                }
+            }
+            .padding(.leading, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

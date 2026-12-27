@@ -335,6 +335,23 @@ struct MenuBarPopoverView: View {
                 Toggle("Floating Notifications", isOn: $settings.liveOSShowNotifications)
                     .font(.system(size: 12))
                     .controlSize(.small)
+            } else if settings.wallpaperTheme == .kineticEdit {
+                HStack {
+                    Text("Canvas")
+                        .font(.system(size: 12))
+                    Spacer()
+                    Picker("", selection: $settings.kineticColorMode) {
+                        ForEach(KineticEditColorMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 155)
+                    .controlSize(.small)
+                }
+                Toggle("Contextual Hero Scenes", isOn: $settings.kineticShowContextualScenes)
+                    .font(.system(size: 12))
+                    .controlSize(.small)
             } else if settings.wallpaperTheme == .terminal {
                 Toggle("Draggable Windows", isOn: $settings.terminalWindowsDraggable)
                     .font(.system(size: 12))

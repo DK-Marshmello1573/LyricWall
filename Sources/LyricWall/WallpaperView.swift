@@ -82,6 +82,13 @@ struct WallpaperView: View {
                 }
             case .terminal:
                 TerminalStylePreviewCanvas(state: state, settings: settings)
+            case .kineticEdit:
+                if state.currentTrack == nil {
+                    idleStateView(palette: state.palette)
+                        .ignoresSafeArea()
+                } else {
+                    KineticEditThemeView(state: state, settings: settings, safeInsets: safeInsets)
+                }
             }
         }
         .animation(.easeInOut(duration: 0.35), value: settings.wallpaperTheme)

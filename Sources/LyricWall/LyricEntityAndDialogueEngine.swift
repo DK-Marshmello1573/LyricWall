@@ -1178,7 +1178,7 @@ enum DialogueAnalysisEngine {
         return single.isEmpty ? [] : [single]
     }
 
-    static func cleanBubbleText(_ text: String, maxChars: Int = 38) -> String {
+    static func cleanBubbleText(_ text: String, maxChars: Int = 92) -> String {
         var s = LyricLinguisticParser.normalizeQuotes(text)
             .replacingOccurrences(of: "\"", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)

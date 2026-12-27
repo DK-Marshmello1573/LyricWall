@@ -437,6 +437,7 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
     case classic = "classic"
     case liveOS = "liveOS"
     case terminal = "terminal"
+    case kineticEdit = "kineticEdit"
 
     var id: String { rawValue }
 
@@ -445,6 +446,7 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
         case .classic: return "Classic Split"
         case .liveOS: return "Live OS Widgets"
         case .terminal: return "Terminal & Preview"
+        case .kineticEdit: return "Kinetic Edit"
         }
     }
 
@@ -453,6 +455,37 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
         case .classic: return "rectangle.split.2x1.fill"
         case .liveOS: return "square.grid.2x2.fill"
         case .terminal: return "apple.terminal.fill"
+        case .kineticEdit: return "film.stack.fill"
+        }
+    }
+}
+
+enum KineticEditColorMode: String, CaseIterable, Identifiable {
+    case autoCuts = "autoCuts"
+    case studioLight = "studioLight"
+    case studioDark = "studioDark"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .autoCuts: return "Auto Light & Dark Cuts"
+        case .studioLight: return "Studio White"
+        case .studioDark: return "Studio Dark"
+        }
+    }
+}
+
+enum KineticEditAccentMode: String, CaseIterable, Identifiable {
+    case appleClassic = "appleClassic"
+    case albumAdaptive = "albumAdaptive"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .appleClassic: return "Apple Editorial"
+        case .albumAdaptive: return "Album Palette"
         }
     }
 }
@@ -615,6 +648,10 @@ final class AppSettings: ObservableObject {
         static let terminalWindowY = "terminalWindowY"
         static let terminalWindowW = "terminalWindowW"
         static let terminalWindowH = "terminalWindowH"
+        static let kineticColorMode = "kineticColorMode"
+        static let kineticAccentMode = "kineticAccentMode"
+        static let kineticShowContextualScenes = "kineticShowContextualScenes"
+        static let kineticBeatPulse = "kineticBeatPulse"
     }
 
     @Published var wallpaperTheme: WallpaperTheme {
@@ -762,6 +799,23 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(terminalWindowH, forKey: Keys.terminalWindowH) }
     }
 
+    // Kinetic Edit Style Settings
+    @Published var kineticColorMode: KineticEditColorMode {
+        didSet { defaults.set(kineticColorMode.rawValue, forKey: Keys.kineticColorMode) }
+    }
+
+    @Published var kineticAccentMode: KineticEditAccentMode {
+        didSet { defaults.set(kineticAccentMode.rawValue, forKey: Keys.kineticAccentMode) }
+    }
+
+    @Published var kineticShowContextualScenes: Bool {
+        didSet { defaults.set(kineticShowContextualScenes, forKey: Keys.kineticShowContextualScenes) }
+    }
+
+    @Published var kineticBeatPulse: Bool {
+        didSet { defaults.set(kineticBeatPulse, forKey: Keys.kineticBeatPulse) }
+    }
+
     /// Monotonically increments whenever the user resets positions so desktop windows snap immediately.
     @Published var terminalLayoutResetToken: Int = 0
 
@@ -856,6 +910,13 @@ final class AppSettings: ObservableObject {
         self.terminalWindowY = defaults.object(forKey: Keys.terminalWindowY) as? Double ?? 0.13
         self.terminalWindowW = defaults.object(forKey: Keys.terminalWindowW) as? Double ?? 0.56
         self.terminalWindowH = defaults.object(forKey: Keys.terminalWindowH) as? Double ?? 0.54
+
+        let rawKineticColor = defaults.string(forKey: Keys.kineticColorMode) ?? KineticEditColorMode.autoCuts.rawValue
+        self.kineticColorMode = KineticEditColorMode(rawValue: rawKineticColor) ?? .autoCuts
+        let rawKineticAccent = defaults.string(forKey: Keys.kineticAccentMode) ?? KineticEditAccentMode.appleClassic.rawValue
+        self.kineticAccentMode = KineticEditAccentMode(rawValue: rawKineticAccent) ?? .appleClassic
+        self.kineticShowContextualScenes = defaults.object(forKey: Keys.kineticShowContextualScenes) as? Bool ?? true
+        self.kineticBeatPulse = defaults.object(forKey: Keys.kineticBeatPulse) as? Bool ?? true
 
         if #available(macOS 13.0, *) {
             self.launchAtLogin = SMAppService.mainApp.status == .enabled

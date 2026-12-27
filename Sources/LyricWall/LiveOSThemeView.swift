@@ -1021,16 +1021,36 @@ private struct LiveOSLyricLineRow: View {
                 let isCurrent = isActive && state == .current
                 let isSung = isActive && (state == .sung || state == .current)
                 let emoji = emojiLookup[idx]
+                let colorMatch = LyricColorWordResolver.resolve(word: item.text, isDarkBackground: style.isDark)
+                let resolvedColor: Color = {
+                    if let match = colorMatch, isSung {
+                        return Color(hex: match.hex)
+                    }
+                    if isCurrent { return accent }
+                    if isSung { return style.primaryText }
+                    return isActive ? style.primaryText.opacity(0.32) : style.primaryText
+                }()
+                let resolvedShadowColor: Color = {
+                    if let match = colorMatch, isSung {
+                        if let halo = match.contrastShadowHex {
+                            return Color(hex: halo).opacity(match.contrastShadowOpacity)
+                        }
+                        return Color(hex: match.hex).opacity(isCurrent ? 0.62 : 0.32)
+                    }
+                    return isCurrent ? accent.opacity(0.55) : .clear
+                }()
+                let resolvedShadowRadius: CGFloat = {
+                    if let match = colorMatch, isSung {
+                        return match.contrastShadowHex != nil ? 6 : (isCurrent ? 14 : 7)
+                    }
+                    return isCurrent ? 14 : 0
+                }()
 
                 HStack(spacing: 2) {
                     Text(item.text)
                         .font(.system(size: fontSize, weight: .heavy))
-                        .foregroundColor(
-                            isCurrent ? accent :
-                            (isSung ? style.primaryText :
-                            (isActive ? style.primaryText.opacity(0.32) : style.primaryText))
-                        )
-                        .shadow(color: isCurrent ? accent.opacity(0.55) : .clear, radius: isCurrent ? 14 : 0)
+                        .foregroundColor(resolvedColor)
+                        .shadow(color: resolvedShadowColor, radius: resolvedShadowRadius)
                         .scaleEffect(isCurrent ? 1.05 : 1.0, anchor: .bottomLeading)
                         .offset(y: isCurrent ? -2.0 : 0)
                         .animation(.spring(response: 0.30, dampingFraction: 0.72), value: isCurrent)
